@@ -30,7 +30,8 @@ app_include_js = [
 ]
 
 # Adds "zatca" to the desk's Icon field picker (e.g. the ZATCA workspace icon).
-# v15 fetches /assets/<path>; v16 includes the path as given, so it needs the full URL
+# v15 fetches /assets/<path>; v16 includes the path as given, so it needs the full URL.
+# v14 has no such hook at all — see zatca_icon_v14.js below.
 app_include_icons = [
     (
         "/assets/ksa_compliance/icons/zatca.svg"
@@ -38,6 +39,11 @@ app_include_icons = [
         else "ksa_compliance/icons/zatca.svg"
     )
 ]
+
+# v14 ignores app_include_icons, so the sprite has to be injected by a script
+# instead, or the ZATCA workspace icon renders blank.
+if int(frappe.__version__.split(".")[0]) < 15:
+    app_include_js.append("/assets/ksa_compliance/js/zatca_icon_v14.js")
 
 # include js, css files in header of web template
 # web_include_css = "/assets/ksa_compliance/css/ksa_compliance.css"
