@@ -8,13 +8,16 @@ app_email = "info@lavaloon.com"
 app_license = "Copyright (c) 2023 LavaLoon"
 # required_apps = []
 
+# Several hooks below branch on the frappe version. Parsed once so they stay in step.
+FRAPPE_MAJOR = int(frappe.__version__.split(".")[0])
+
 # The apps screen exists from v15; v14 ignores this hook. Desk moved from /app to /desk in v16
 add_to_apps_screen = [
     {
         "name": app_name,
         "logo": "/assets/ksa_compliance/images/zatca-emblem.svg",
         "title": "ZATCA",
-        "route": "/desk/zatca" if int(frappe.__version__.split(".")[0]) >= 16 else "/app/zatca",
+        "route": "/desk/zatca" if FRAPPE_MAJOR >= 16 else "/app/zatca",
         "has_permission": "ksa_compliance.permissions.has_app_permission",
     }
 ]
@@ -35,14 +38,14 @@ app_include_js = [
 app_include_icons = [
     (
         "/assets/ksa_compliance/icons/zatca.svg"
-        if int(frappe.__version__.split(".")[0]) >= 16
+        if FRAPPE_MAJOR >= 16
         else "ksa_compliance/icons/zatca.svg"
     )
 ]
 
 # v14 ignores app_include_icons, so the sprite has to be injected by a script
 # instead, or the ZATCA workspace icon renders blank.
-if int(frappe.__version__.split(".")[0]) < 15:
+if FRAPPE_MAJOR < 15:
     app_include_js.append("/assets/ksa_compliance/js/zatca_icon_v14.js")
 
 # include js, css files in header of web template
@@ -166,7 +169,7 @@ _doctype_classes = {
     "Sales Invoice": "ksa_compliance.standard_doctypes.sales_invoice.AdvanceSalesInvoice",
 }
 
-if int(frappe.__version__.split(".")[0]) >= 16:
+if FRAPPE_MAJOR >= 16:
     extend_doctype_class = _doctype_classes
 else:
     # Frappe v15 and older do not implement extend_doctype_class.
