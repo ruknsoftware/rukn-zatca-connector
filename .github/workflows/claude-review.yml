@@ -1,0 +1,51 @@
+# Starts the "RUKN PR reviews" routine as soon as a PR is opened or updated,
+# or someone comments on a PR. Needs the repo secret CLAUDE_REVIEW_TOKEN.
+#
+# pull_request_target (not pull_request) so PRs from forks get the secret too.
+# That is safe here: this job never checks out or runs the PR's code; it only
+# sends the repo name and PR number. Keep it that way.
+# GitHub reads this file from the PR's base branch, so it must exist on every
+# branch PRs target (main/master and develop).
+name: Claude PR review
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  fire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # Skip bots, drafts, plain issues, and comments posted by the reviewer account itself.
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      (
+        (github.event_name == 'pull_request_target' && github.event.pull_request.draft == false) ||
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login != 'alaa-alsalehi') ||
+        (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login != 'alaa-alsalehi')
+      )
+    steps:
+      - name: Start Claude review
+        env:
+          TOKEN: ${{ secrets.CLAUDE_REVIEW_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "CLAUDE_REVIEW_TOKEN not set; skipping"; exit 0; fi
+          BODY=$(jq -n --arg t "repo=$REPO pr=$PR event=$EVENT action=$ACTION sender=$SENDER" '{text:$t}')
+          curl -sS --fail-with-body -X POST \
+            "https://api.anthropic.com/v1/claude_code/routines/trig_0154RP2ogQmDUvNeicS7ZiLc/fire" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "anthropic-beta: experimental-cc-routine-2026-04-01" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "Content-Type: application/json" \
+            -d "$BODY" | jq -r '.claude_code_session_url // .'
