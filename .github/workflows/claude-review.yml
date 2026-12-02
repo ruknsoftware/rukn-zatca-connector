@@ -1,9 +1,15 @@
-# Starts the "RUKN PR reviews" Claude routine as soon as a PR is opened or updated,
-# or someone comments on a PR. Needs the org secret CLAUDE_REVIEW_TOKEN.
+# Starts the "RUKN PR reviews" routine as soon as a PR is opened or updated,
+# or someone comments on a PR. Needs the repo secret CLAUDE_REVIEW_TOKEN.
+#
+# pull_request_target (not pull_request) so PRs from forks get the secret too.
+# That is safe here: this job never checks out or runs the PR's code; it only
+# sends the repo name and PR number. Keep it that way.
+# GitHub reads this file from the PR's base branch, so it must exist on every
+# branch PRs target (main/master and develop).
 name: Claude PR review
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, ready_for_review, synchronize]
   issue_comment:
     types: [created]
@@ -20,7 +26,7 @@ jobs:
     if: >-
       github.event.sender.type != 'Bot' &&
       (
-        (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+        (github.event_name == 'pull_request_target' && github.event.pull_request.draft == false) ||
         (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login != 'alaa-alsalehi') ||
         (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login != 'alaa-alsalehi')
       )
