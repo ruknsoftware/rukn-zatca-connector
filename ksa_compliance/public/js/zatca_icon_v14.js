@@ -12,6 +12,7 @@
 (() => {
 	const SPRITE_URL = "/assets/ksa_compliance/icons/zatca.svg";
 	const HOST_ID = "frappe-symbols";
+	const XLINK_NS = "http://www.w3.org/1999/xlink";
 
 	function add_symbols(markup) {
 		const host = document.getElementById(HOST_ID);
@@ -26,18 +27,39 @@
 			added.push(symbol.id);
 		});
 
-		resolve_pending_uses(added);
+		if (!added.length) return;
+
+		// resolve_pending_uses() uses CSS namespace selector syntax; isolate it so a
+		// problem there can never be reported as the sprite failing to load, since
+		// by this point the symbols are already in the DOM.
+		try {
+			resolve_pending_uses(added);
+		} catch (error) {
+			console.error("ksa_compliance: could not refresh pending ZATCA icons", error);
+		}
 	}
 
 	// A <use> rendered before its symbol existed keeps an empty shadow tree, so
-	// re-assign href to make the browser resolve the reference again. Clearing it
-	// first matters: setting the same value back can be treated as a no-op.
+	// re-assign its href to make the browser resolve the reference again. Clearing
+	// it first matters: setting the same value back can be treated as a no-op.
+	//
+	// v14's own frappe.utils.icon writes a plain `href`, but older templates and
+	// third-party markup may still use `xlink:href`, so match either namespace and
+	// rewrite whichever attribute the element actually carries.
 	function resolve_pending_uses(ids) {
 		ids.forEach((id) => {
-			document.querySelectorAll(`use[href="#${id}"]`).forEach((use) => {
-				use.setAttribute("href", "");
-				use.setAttribute("href", `#${id}`);
-			});
+			const target = `#${id}`;
+			document
+				.querySelectorAll(`use[href="${target}"], use[*|href="${target}"]`)
+				.forEach((use) => {
+					if (use.hasAttribute("href")) {
+						use.setAttribute("href", "");
+						use.setAttribute("href", target);
+					} else {
+						use.setAttributeNS(XLINK_NS, "xlink:href", "");
+						use.setAttributeNS(XLINK_NS, "xlink:href", target);
+					}
+				});
 		});
 	}
 
