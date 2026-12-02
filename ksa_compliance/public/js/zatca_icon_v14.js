@@ -16,7 +16,14 @@
 
 	function add_symbols(markup) {
 		const host = document.getElementById(HOST_ID);
-		if (!host) return;
+		if (!host) {
+			// app.html always inlines frappe's sprite, so this means the desk markup
+			// changed and the icon will stay blank — say so rather than fail mute.
+			console.error(
+				`ksa_compliance: no #${HOST_ID} element, cannot add the ZATCA icon`
+			);
+			return;
+		}
 
 		const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
 		const added = [];
