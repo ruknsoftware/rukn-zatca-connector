@@ -13,6 +13,14 @@ to a section with the version name.
 
 ## Unreleased Changes
 
+## 0.70.2
+* Check The Customer's VAT Number Or IDs Only On Advance Payment Entries
+  * Skip the check on a customer `Payment Entry` unless `IS Advance Payment Depends On Entry` is ticked, the only case
+    that creates a ZATCA document, so normal customer payments save again
+  * Name the customer in the message instead of `None`
+  * Sales Invoices are still checked
+  * Add tests in `test_customer_vat_compliance.py`
+
 ## 0.70.1
 * Add ZATCA To The Apps Screen (`/apps`)
   * Show the tile only to users who can open the ZATCA workspace
