@@ -364,7 +364,7 @@ def validate_customer_vat_compliance(self, method):
                 "Company <b>$company</b> is configured to use Standard Tax Invoices, which require customers to "
                 "define a VAT number or one of the other IDs. Please update customer <b>$customer</b>",
                 company=self.company,
-                customer=self.get("customer"),
+                customer=customer_name,
             )
         )
 
