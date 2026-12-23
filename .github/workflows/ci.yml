@@ -45,7 +45,9 @@ jobs:
 
   # NEW: Shared setup job that runs once and creates artifacts
   setup-environment:
-    runs-on: ubuntu-latest
+    # Pinned like Frappe's own version-15 CI: the MariaDB client on newer Ubuntu
+    # requires SSL, which the mariadb:10.6 service does not offer.
+    runs-on: ubuntu-24.04
     needs: check-review
     if: |
       github.event_name == 'push' || 
@@ -289,7 +291,8 @@ jobs:
 
   # Optimized test jobs that reuse the setup
   tests:
-    runs-on: ubuntu-latest
+    # Same as setup-environment: keep the MariaDB client that works without SSL.
+    runs-on: ubuntu-24.04
     needs: [check-review, setup-environment, generate-matrix]
     if: |
       github.event_name == 'push' || 
