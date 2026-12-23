@@ -1,5 +1,6 @@
 from datetime import date
 
+import erpnext
 import frappe
 import frappe.utils.background_jobs
 from erpnext.accounts.doctype.account.account import get_account_currency
@@ -36,6 +37,7 @@ from ksa_compliance.ksa_compliance.doctype.zatca_phase_1_business_settings.zatca
 from ksa_compliance.ksa_compliance.doctype.zatca_precomputed_invoice.zatca_precomputed_invoice import (
     ZATCAPrecomputedInvoice,
 )
+from ksa_compliance.override.regional_overrides import calculate_taxes_and_totals_round
 from ksa_compliance.standard_doctypes.payment_entry import (
     set_advance_payment_entry_settling_references,
 )
@@ -72,7 +74,9 @@ def create_sales_invoice_additional_fields_doctype(
 ):
     settings = ZATCABusinessSettings.for_invoice(self.name, self.doctype)
     if not settings:
-        if ZATCABusinessSettings.is_withdrawn_for_company(self.company):
+        if ZATCABusinessSettings.is_withdrawn_for_company(
+            self.company
+        ) and not ZATCAPhase1BusinessSettings.is_enabled_for_company(self.company):
             fthrow(msg=ft("Cannot submit sales invoice to ZATCA"), title=ft("CSID Is Withdrawn"))
         logger.info(
             f"Skipping additional fields for {self.name} because of missing ZATCA settings"
@@ -135,7 +139,7 @@ def create_sales_invoice_additional_fields_doctype(
                 set_advance_payment_invoice_settling_gl_entries(advance_payment)
                 set_advance_payment_entry_settling_references(payment_entry)
         if self.is_return:
-            if not is_advance_invoice:
+            if not is_advance_invoice and self.doctype == "Sales Invoice":
                 settle_return_invoice_paid_from_advance_payment(self, settings)
         else:
             if settings.advance_payment_depends_on == "Sales Invoice":
@@ -261,7 +265,7 @@ def validate_sales_invoice(self: SalesInvoice | POSInvoice, method) -> None:
             valid = False
 
         advance_payments = get_invoice_advance_payments(self)
-        if self.is_return:
+        if self.is_return and self.doctype == "Sales Invoice":
             return_against = frappe.get_doc(self.doctype, self.return_against)
             advance_payments = get_return_against_advance_payments(
                 return_against, abs(self.get("grand_total"))
@@ -328,7 +332,12 @@ def validate_customer_vat_compliance(self, method):
     settings = ZATCABusinessSettings.for_company(self.company)
     if not getattr(settings, "enable_zatca_integration", False):
         return
-    if self.doctype == "Payment Entry" and self.party_type != "Customer":
+    # A Payment Entry becomes a ZATCA document only when it is an advance payment
+    # that depends on the entry (see create_sales_invoice_additional_fields_doctype),
+    # so a normal customer payment needs no buyer VAT number or ID.
+    if self.doctype == "Payment Entry" and (
+        self.party_type != "Customer" or not self.get("is_advance_payment_depends_on_entry")
+    ):
         return
 
     customer_name = self.get("customer") or self.get("party")
@@ -355,7 +364,7 @@ def validate_customer_vat_compliance(self, method):
                 "Company <b>$company</b> is configured to use Standard Tax Invoices, which require customers to "
                 "define a VAT number or one of the other IDs. Please update customer <b>$customer</b>",
                 company=self.company,
-                customer=self.get("customer"),
+                customer=customer_name,
             )
         )
 
@@ -609,6 +618,16 @@ class AdvanceSalesInvoice(SalesInvoice):
                         item=tax,
                     )
                 )
+
+    def calculate_taxes_and_totals(self):
+        erpnext_version = erpnext.__version__
+        if (
+            ZATCABusinessSettings.is_enabled_for_company(self.company)
+            and int(erpnext_version.split(".")[0]) < 16
+        ):
+            calculate_taxes_and_totals_round(self)
+        else:
+            super().calculate_taxes_and_totals()
 
 
 def update_advance_payment_entry_tax_allocation(self, method):

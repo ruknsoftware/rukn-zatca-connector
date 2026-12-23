@@ -1,3 +1,5 @@
+import frappe
+
 app_name = "ksa_compliance"
 app_title = "KSA Compliance"
 app_publisher = "LavaLoon"
@@ -6,12 +8,47 @@ app_email = "info@lavaloon.com"
 app_license = "Copyright (c) 2023 LavaLoon"
 # required_apps = []
 
+# Several hooks below branch on the frappe version. Parsed once so they stay in
+# step. Underscored because frappe turns every public name in this module into a
+# hook key (frappe/__init__.py:_load_app_hooks skips names starting with "_").
+_FRAPPE_MAJOR = int(frappe.__version__.split(".")[0])
+
+# The apps screen exists from v15; v14 ignores this hook. Desk moved from /app to /desk in v16
+add_to_apps_screen = [
+    {
+        "name": app_name,
+        "logo": "/assets/ksa_compliance/images/zatca-emblem.svg",
+        "title": "ZATCA",
+        "route": "/desk/zatca" if _FRAPPE_MAJOR >= 16 else "/app/zatca",
+        "has_permission": "ksa_compliance.permissions.has_app_permission",
+    }
+]
+
 # Includes in <head>
 # ------------------
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/ksa_compliance/css/ksa_compliance.css"
-app_include_js = "/assets/ksa_compliance/js/accounts.js"
+app_include_js = [
+    "/assets/ksa_compliance/js/accounts.js",
+    "/assets/ksa_compliance/js/taxes_and_totals_override.js",
+]
+
+# Adds "zatca" to the desk's Icon field picker (e.g. the ZATCA workspace icon).
+# v15 fetches /assets/<path>; v16 includes the path as given, so it needs the full URL.
+# v14 has no such hook at all — see zatca_icon_v14.js below.
+app_include_icons = [
+    (
+        "/assets/ksa_compliance/icons/zatca.svg"
+        if _FRAPPE_MAJOR >= 16
+        else "ksa_compliance/icons/zatca.svg"
+    )
+]
+
+# v14 ignores app_include_icons, so the sprite has to be injected by a script
+# instead, or the ZATCA workspace icon renders blank.
+if _FRAPPE_MAJOR < 15:
+    app_include_js.append("/assets/ksa_compliance/js/zatca_icon_v14.js")
 
 # include js, css files in header of web template
 # web_include_css = "/assets/ksa_compliance/css/ksa_compliance.css"
@@ -71,6 +108,7 @@ jinja = {
         "ksa_compliance.jinja.get_zatca_phase_1_qr_for_invoice",
         "frappe.utils.data.rounded",
         "ksa_compliance.jinja.get_phase_2_print_format_details",
+        "ksa_compliance.jinja.get_item_tax_details",
     ],
 }
 
@@ -123,13 +161,21 @@ after_install = "ksa_compliance.install.after_install"
 
 # DocType Class
 # ---------------
-# Override standard doctype classes
+# v16+ extends standard doctype classes so other apps can extend them too;
+# older versions don't support extend_doctype_class, so they override instead.
+# Never register a class in both hooks: on v16 that makes it a duplicate base class.
 
-override_doctype_class = {
+_doctype_classes = {
     "Payment Reconciliation": "ksa_compliance.standard_doctypes.payment_reconciliation.CustomPaymentReconciliation",
     "Unreconcile Payment": "ksa_compliance.standard_doctypes.unreconcile_payment.CustomUnreconcilePayment",
     "Sales Invoice": "ksa_compliance.standard_doctypes.sales_invoice.AdvanceSalesInvoice",
 }
+
+if _FRAPPE_MAJOR >= 16:
+    extend_doctype_class = _doctype_classes
+else:
+    # Frappe v15 and older do not implement extend_doctype_class.
+    override_doctype_class = _doctype_classes  # nosemgrep
 
 # Document Events
 # ---------------
@@ -291,6 +337,6 @@ export_python_type_annotations = True
 
 regional_overrides = {
     "Saudi Arabia": {
-        "erpnext.controllers.taxes_and_totals.update_itemised_tax_data": "ksa_compliance.utils.update_itemised_tax_data.update_itemised_tax_data"
+        "erpnext.controllers.accounts_controller.validate_regional": "ksa_compliance.override.regional_overrides.calculate_taxes_and_totals_round",
     }
 }

@@ -1,28 +1,33 @@
 import base64
 import datetime
+import json
 from base64 import b64encode
 from io import BytesIO
-from typing import Optional, cast
+from typing import Any, cast
 
+import erpnext
 import frappe
 import pyqrcode
 from erpnext.accounts.doctype.journal_entry.journal_entry import JournalEntry
 from erpnext.accounts.doctype.payment_entry.payment_entry import PaymentEntry
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import POSInvoice
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import SalesInvoice
-from erpnext.setup.doctype.branch.branch import Branch
+from frappe import _, _dict
 from frappe.utils import flt
 from frappe.utils.data import get_time, getdate
 
 from ksa_compliance.ksa_compliance.doctype.zatca_business_settings.zatca_business_settings import (
     ZATCABusinessSettings,
 )
-from ksa_compliance.standard_doctypes.sales_invoice_advance import get_prepayment_info
+from ksa_compliance.ksa_compliance.doctype.zatca_phase_1_business_settings.zatca_phase_1_business_settings import (
+    ZATCAPhase1BusinessSettings,
+)
 from ksa_compliance.utils.advance_payment_entry_taxes_and_charges import get_taxes_and_charges
 from ksa_compliance.utils.update_itemised_tax_data import (
     calculate_net_from_gross_included_in_print_rate,
     calculate_tax_amount_included_in_print_rate,
 )
+from ksa_compliance.utils.xml_parser import parse_xml_to_dict
 
 
 def get_zatca_phase_1_qr_for_invoice(invoice_name: str) -> str:
@@ -33,21 +38,26 @@ def get_zatca_phase_1_qr_for_invoice(invoice_name: str) -> str:
     return generate_qrcode(decoded_string)
 
 
-def get_qr_inputs(invoice_name: str) -> list:
-    invoice_doc: Optional[SalesInvoice] = None
+def _resolve_invoice_doc(
+    invoice_name: str,
+) -> POSInvoice | SalesInvoice:
+    """Resolve an invoice object to a SalesInvoice/POSInvoice doc."""
     if frappe.db.exists("POS Invoice", invoice_name):
-        invoice_doc = cast(POSInvoice, frappe.get_doc("POS Invoice", invoice_name))
-    elif frappe.db.exists("Sales Invoice", invoice_name):
-        invoice_doc = cast(SalesInvoice, frappe.get_doc("Sales Invoice", invoice_name))
-    else:
+        return cast(POSInvoice, frappe.get_doc("POS Invoice", invoice_name))
+    if frappe.db.exists("Sales Invoice", invoice_name):
+        return cast(SalesInvoice, frappe.get_doc("Sales Invoice", invoice_name))
+    frappe.throw(_("Expected a valid POS Invoice or Sales Invoice"))
+
+
+def get_qr_inputs(invoice_name: str) -> list | None:
+    invoice_doc = _resolve_invoice_doc(invoice_name)
+    if invoice_doc is None:
         return None
     seller_name = invoice_doc.company
-    phase_1_name = frappe.get_value("ZATCA Phase 1 Business Settings", {"company": seller_name})
-    if not phase_1_name:
+    phase_1_settings = ZATCAPhase1BusinessSettings.is_enabled_for_company(seller_name)
+    if not phase_1_settings:
         return None
-    phase_1_settings = frappe.get_doc("ZATCA Phase 1 Business Settings", phase_1_name)
-    if phase_1_settings.status == "Disabled":
-        return None
+    phase_1_settings = frappe.get_doc("ZATCA Phase 1 Business Settings", seller_name)
     seller_vat_reg_no = phase_1_settings.vat_registration_number
     time = invoice_doc.posting_time
     timestamp = format_date(invoice_doc.posting_date, time)
@@ -55,6 +65,58 @@ def get_qr_inputs(invoice_name: str) -> list:
     total_vat = invoice_doc.total_taxes_and_charges
     # returned values should be ordered based on ZATCA Qr Specifications
     return [seller_name, seller_vat_reg_no, timestamp, grand_total, total_vat]
+
+
+def get_item_tax_details(invoice_name: str, item_row) -> _dict[str, float | Any] | None:
+    """Return tax details for a single invoice item row.
+
+    Accepts either an invoice name (str) or a doc object — resolves POS Invoice
+    and Sales Invoice via _resolve_invoice_doc, then validates ZATCA Phase 1
+    ZATCA Phase1 Business Settings via is_enabled_for_company the same way get_qr_inputs does.
+
+    In ERPNext v16, item_wise_tax_detail was removed from Sales Taxes and Charges.
+    tax_rate and tax_amount are now always stored directly on the item row.
+    For older documents where those fields are zero, we fall back to item_wise_tax_detail.
+    """
+    doc = _resolve_invoice_doc(invoice_name)
+    if doc is None:
+        return None
+
+    if not ZATCAPhase1BusinessSettings.is_enabled_for_company(doc.company):
+        return None
+    erpnext_version = erpnext.__version__
+    if int(erpnext_version.split(".")[0]) < 16:
+        item_wise_tax_detail = frappe.db.get_value(
+            "Sales Taxes and Charges",
+            {"parent": doc.name},
+            "item_wise_tax_detail",
+        )
+        item_taxes = json.loads(item_wise_tax_detail or "{}")
+
+        item_tax_percent = (
+            item_row.tax_rate
+            if item_row.tax_rate is not None
+            else item_taxes.get(item_row.item_code, [0, 0])[0]
+        )
+
+        item_tax_total = (
+            item_row.tax_amount
+            if item_row.tax_amount is not None
+            else item_taxes.get(item_row.item_code, [0, 0])[1]
+        ) / doc.conversion_rate
+
+    else:
+        item_tax_percent = item_row.tax_rate
+        item_tax_total = item_row.tax_amount / doc.conversion_rate
+
+    item_total_after_tax = item_tax_total + item_row.net_amount
+    return frappe._dict(
+        {
+            "item_tax_percent": item_tax_percent,
+            "item_tax_total": item_tax_total,
+            "item_total_after_tax": item_total_after_tax,
+        }
+    )
 
 
 def generate_decoded_string(values: list) -> str:
@@ -130,72 +192,25 @@ def get_advance_payment_entry_info(payment_entry, settings):
 def get_phase_2_print_format_details(
     sales_invoice: SalesInvoice | POSInvoice | PaymentEntry | JournalEntry,
 ) -> dict | None:
-    settings_id = frappe.db.exists(
-        "ZATCA Business Settings",
-        {"company": sales_invoice.company, "enable_zatca_integration": True},
-    )
-    if not settings_id:
-        return None
+    details_dict = {"xml_data": None}
 
-    branch_doc = None
-    has_branch_address = False
-    settings = cast(ZATCABusinessSettings, frappe.get_doc("ZATCA Business Settings", settings_id))
-    if settings.enable_branch_configuration:
-        if sales_invoice.branch:
-            branch_doc = cast(Branch, frappe.get_doc("Branch", sales_invoice.branch))
-            if branch_doc.custom_company_address:
-                has_branch_address = True
-    seller_other_id, seller_other_id_name = get_seller_other_id(sales_invoice, settings)
-    advance_payment_entry = None
-    net_amount = 0.0
-    tax_amount = 0.0
-    if sales_invoice.doctype == "Payment Entry":
-        customer = sales_invoice.party
-        advance_payment_entry = get_advance_payment_entry_info(sales_invoice, settings)
-        customer_id = sales_invoice.party
-    elif sales_invoice.doctype == "Journal Entry" and sales_invoice.advance_payment_entry:
-        payment_entry = frappe.get_doc("Payment Entry", sales_invoice.advance_payment_entry)
-        customer = payment_entry.party
-        advance_payment_entry = get_advance_payment_entry_info(payment_entry, settings)
-        customer_id = payment_entry.party
-        net_amount = calculate_net_from_gross_included_in_print_rate(
-            sales_invoice.accounts[0].debit_in_account_currency,
-            advance_payment_entry.tax_rate,
-        )
-        tax_amount = calculate_tax_amount_included_in_print_rate(
-            sales_invoice.accounts[0].debit_in_account_currency,
-            net_amount,
-        )
-    else:
-        customer = sales_invoice.customer
-        customer_id = getattr(sales_invoice, "customer", None)
-    buyer_other_id, buyer_other_id_name = get_buyer_other_id(customer)
+    # Replaced DB lookups to strictly enforce printing from XML source mapping
     siaf = frappe.get_last_doc(
-        "Sales Invoice Additional Fields", {"sales_invoice": sales_invoice.name}
+        "Sales Invoice Additional Fields",
+        {"sales_invoice": getattr(sales_invoice, "name", sales_invoice)},
     )
-    prepayment_info = get_prepayment_info(sales_invoice)
-    if advance_payment_entry:
-        advance_payment_entry.party = customer_id
-    return {
-        "settings": settings,
-        "address": {
-            "street": branch_doc.custom_street if has_branch_address else settings.street,
-            "district": branch_doc.custom_district if has_branch_address else settings.district,
-            "city": branch_doc.custom_city if has_branch_address else settings.city,
-            "postal_code": (
-                branch_doc.custom_postal_code if has_branch_address else settings.postal_code
-            ),
-        },
-        "seller_other_id": seller_other_id,
-        "seller_other_id_name": seller_other_id_name,
-        "buyer_other_id": buyer_other_id,
-        "buyer_other_id_name": buyer_other_id_name,
-        "siaf": siaf,
-        "prepayment_info": prepayment_info,
-        "advance_payment_entry": advance_payment_entry,
-        "net_amount": net_amount,
-        "tax_amount": tax_amount,
-    }
+    if siaf:
+        xml_string = siaf.get_signed_xml()
+        if xml_string:
+            details_dict["xml_data"] = parse_xml_to_dict(xml_string)
+            qr_base64_tlv = details_dict["xml_data"]["invoice"].get("qr_code")
+            if qr_base64_tlv:
+                qr_png = generate_qrcode(qr_base64_tlv)
+                if qr_png:
+                    details_dict["xml_data"]["invoice"]["qr_image_src"] = (
+                        "data:image/png;base64," + qr_png
+                    )
+    return details_dict
 
 
 def get_seller_other_id(

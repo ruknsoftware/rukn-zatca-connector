@@ -13,7 +13,81 @@ to a section with the version name.
 
 ## Unreleased Changes
 
-## 0.68.5
+## 0.70.3
+* Check The Customer's VAT Number Or IDs Only On Advance Payment Entries
+  * Skip the check on a customer `Payment Entry` unless `IS Advance Payment Depends On Entry` is ticked, the only case
+    that creates a ZATCA document, so normal customer payments save again
+  * Name the customer in the message instead of `None`
+  * Sales Invoices are still checked
+  * Add tests in `test_customer_vat_compliance.py`
+
+## 0.70.2
+* Show The ZATCA Workspace Icon On v14
+  * Inject the `zatca` sprite with a script, since v14 has no `app_include_icons` hook
+  * Append the symbols to frappe's own `#frappe-symbols`, which is where the Icon field picker looks
+  * Re-resolve any `<use>` that rendered before the sprite arrived
+
+## 0.70.1
+* Add ZATCA To The Apps Screen (`/apps`)
+  * Show the tile only to users who can open the ZATCA workspace
+  * Open `/app/zatca` on v15 and `/desk/zatca` on v16+
+* Show The ZATCA Emblem As The ZATCA Workspace Icon
+  * Ship the emblem's shield in the icon colour as a `zatca` sprite through `app_include_icons`
+  * Load the sprite from its full `/assets/` URL on v16+, which doesn't add the prefix itself
+  * Set the ZATCA workspace icon to `zatca`
+  * Drop the emblem's off-canvas wordmark paths, cutting the file from 37 KB to 13 KB with no visible change
+
+## 0.70.0
+* Add Issue Date, Issue Time, Tax Amounts And Invoice Type To `Sales Invoice Additional Fields`
+  * Fill the fields while the ZATCA XML is built; tax amounts use 2 decimals like the XML
+  * Read them from the device's XML for precomputed invoices
+  * Add `InvoiceTypeCode.label` for the invoice type text
+  * Add patch to backfill existing records from their stored XML
+
+## 0.69.8
+* Use `extend_doctype_class` On Frappe v16+ And `override_doctype_class` On Older Versions
+  * Allow other apps to extend `Sales Invoice`, `Payment Reconciliation` and `Unreconcile Payment` on v16+
+
+## 0.69.7
+* Hide Advance Payment Entries In Payment Reconciliation On Frappe v16+
+* Make ZATCA Tests Run On Frappe v15 And v16
+  * Add `test/compat.py` To Use `IntegrationTestCase` On v16 And `FrappeTestCase` On v15
+  * Skip ERPNext Test Records In Business Settings Tests To Avoid `Standard Buying` Conflict On v16
+  * Set POS Settings `invoice_type` To `POS Invoice` On v16
+  * Set Default Language In Test Setup To Avoid Locale Error On v16
+  * Set `posting_time` On Advance Payment Entries
+  * Call `super()` In `KSAComplianceTestBase` So Test Data Is Rolled Back After Each Class
+  * Set `round_row_wise_tax` Directly In Accounts Settings
+
+## 0.69.5
+* Copy Row-Wise Tax Rounding Overrides From `round_tax_amount_row_wise` Into KSA App
+  * Copy `taxes_and_totals.py` and `regional_overrides.py` overrides into `ksa_compliance/override/`
+  * Add `taxes_and_totals_override.js` for frontend row-wise rounding
+  * Update `hooks.py` regional overrides to wire row-wise rounding
+* Override `calculate_taxes_and_totals` On `AdvanceSalesInvoice` Class To Apply Row-Wise Rounding
+* Remove Check For Installed `round_tax_amount_row_wise` App In Tests
+* Add Test `test_tax_calculation_row_wise_precision` To Verify Row-Wise Tax Rounding Produces Correct Totals
+
+## 0.69.4
+* Fix item tax details in ZATCA Phase 1 print format for ERPNext v16
+
+## 0.69.3
+* Fix create sales invoice with withdrawn phase 2 and Active phase 1
+
+## 0.69.2
+* fix check is enabled ZATCA Business Settings for company on before Add Phase 1 Settings
+
+## 0.69.1
+* Complete decoupling from POS Invoice to ensure consistency between printed and submitted invoices.
+* Fix avoid prepayment return on POS Invoice 
+
+## 0.69.0
+* Immutable ZATCA Phase 2 Print Format:
+    * Complete decoupling from Sales Invoice, Payment Entry and Journal Entry Doc to ensure consistency between printed and submitted invoices.
+    * Data exclusively sourced from the signed `invoice_xml` stored in `Sales Invoice Additional Fields`.
+    * Native XML-to-JSON parsing for structural reliability across all document types (Standard & Simplified).
+
+## 0.68.6
 * fix Could not find Customer Group: Company
 
 ## 0.68.5
