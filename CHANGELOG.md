@@ -13,13 +13,19 @@ to a section with the version name.
 
 ## Unreleased Changes
 
-## 0.70.2
+## 0.70.3
 * Check The Customer's VAT Number Or IDs Only On Advance Payment Entries
   * Skip the check on a customer `Payment Entry` unless `IS Advance Payment Depends On Entry` is ticked, the only case
     that creates a ZATCA document, so normal customer payments save again
   * Name the customer in the message instead of `None`
   * Sales Invoices are still checked
   * Add tests in `test_customer_vat_compliance.py`
+
+## 0.70.2
+* Show The ZATCA Workspace Icon On v14
+  * Inject the `zatca` sprite with a script, since v14 has no `app_include_icons` hook
+  * Append the symbols to frappe's own `#frappe-symbols`, which is where the Icon field picker looks
+  * Re-resolve any `<use>` that rendered before the sprite arrived
 
 ## 0.70.1
 * Add ZATCA To The Apps Screen (`/apps`)
