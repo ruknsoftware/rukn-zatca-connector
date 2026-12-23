@@ -332,7 +332,12 @@ def validate_customer_vat_compliance(self, method):
     settings = ZATCABusinessSettings.for_company(self.company)
     if not getattr(settings, "enable_zatca_integration", False):
         return
-    if self.doctype == "Payment Entry" and self.party_type != "Customer":
+    # A Payment Entry becomes a ZATCA document only when it is an advance payment
+    # that depends on the entry (see create_sales_invoice_additional_fields_doctype),
+    # so a normal customer payment needs no buyer VAT number or ID.
+    if self.doctype == "Payment Entry" and (
+        self.party_type != "Customer" or not self.get("is_advance_payment_depends_on_entry")
+    ):
         return
 
     customer_name = self.get("customer") or self.get("party")
@@ -359,7 +364,7 @@ def validate_customer_vat_compliance(self, method):
                 "Company <b>$company</b> is configured to use Standard Tax Invoices, which require customers to "
                 "define a VAT number or one of the other IDs. Please update customer <b>$customer</b>",
                 company=self.company,
-                customer=self.get("customer"),
+                customer=customer_name,
             )
         )
 
